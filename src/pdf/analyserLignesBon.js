@@ -118,7 +118,9 @@ export function chercherDateExpiration(lignes) {
   return null;
 }
 
-const RE_CODE_LIBELLE = /num[ée]ro de carte|code\s*(?:promo|bon|voucher)?\s*:|r[ée]f[ée]rence/i;
+// "N° de carte" : libellé du bon Decathlon (les autres écrivent "Numéro de
+// carte"). Ajouté sans toucher aux libellés existants.
+const RE_CODE_LIBELLE = /num[ée]ro de carte|n\s*[°º]\s*de\s*carte|code\s*(?:promo|bon|voucher)?\s*:|r[ée]f[ée]rence/i;
 const RE_CODE_VALEUR = /\b([A-Z0-9][A-Z0-9-]{4,29})\b/;
 
 export function chercherCode(lignes) {
@@ -150,10 +152,27 @@ export function chercherPin(lignes) {
 // mentions légales (ex. "…dans la limite de 3000€…").
 const RE_MONTANT_LIGNE = /^(\d{1,4})[,.](\d{2})\s*€?$/;
 
+// Repli pour le gabarit Decathlon : un libellé "D'un montant de :" puis, une
+// ligne plus bas, le montant écrit SANS décimales ("30 €") et placé à gauche
+// de la date de validité sur la même ligne visuelle ("30 € 14/12/2028"), donc
+// jamais seul sur sa ligne. Essayé uniquement si la règle ci-dessus n'a rien
+// trouvé (elle reste prioritaire, donc aucun changement pour les autres
+// enseignes) et uniquement au DÉBUT d'une ligne courte qui suit le libellé :
+// jamais un montant au milieu d'une phrase de mentions légales.
+const RE_MONTANT_DEBUT_LIGNE = /^(\d{1,4})(?:[,.](\d{2}))?\s*€/;
+
 export function chercherMontant(lignes) {
   for (const ligne of lignes) {
     const m = ligne.trim().match(RE_MONTANT_LIGNE);
     if (m) return `${m[1]},${m[2]}`;
+  }
+  for (let i = 0; i < lignes.length; i++) {
+    if (lignes[i].length > 60 || !/\bmontant\b/i.test(lignes[i])) continue;
+    for (let j = i + 1; j < Math.min(i + 1 + FENETRE_RECHERCHE_VALEUR, lignes.length); j++) {
+      if (lignes[j].length > 60) continue;
+      const m = lignes[j].trim().match(RE_MONTANT_DEBUT_LIGNE);
+      if (m) return `${m[1]},${m[2] ?? '00'}`;
+    }
   }
   return null;
 }
@@ -190,6 +209,14 @@ const RE_ENTETE_GENERIQUE = /VOTRE\s+E-?CARTE\s+CADEAU\s+([A-ZÀ-Ü0-9][A-ZÀ-Ü
 // Même raison : pas de drapeau "i".
 const RE_ENTETE_CARREFOUR = /C['’]?EST TOUT\s+([A-ZÀ-Ü]{3,20})\s+QUI/;
 
+// Gabarit observé sur Decathlon (émetteur SPOREKA) : dans les conditions
+// d'utilisation, "E-carte cadeau DECATHLON émise par SPOREKA SAS…". Le titre
+// du bon ("Votre carte cadeau !") ne nomme pas l'enseigne. Le nom doit être en
+// capitales et suivi de "émise par", ce qui évite de capter une phrase
+// quelconque contenant "e-carte cadeau" ; pas de drapeau "i", pour la même
+// raison que les deux gabarits ci-dessus.
+const RE_ENTETE_EMISE_PAR = /E-?carte cadeau\s+([A-ZÀ-Ü][A-ZÀ-Ü0-9&'.-]{2,30})\s+[ée]mise\s+par/;
+
 // Devine le nom de l'enseigne à partir du texte du PDF, pour éviter de le
 // retaper : essaie d'abord de reconnaître une enseigne déjà utilisée dans
 // l'app (übercas exacte réutilisée, jamais de doublon "Ikea"/"IKEA"), puis
@@ -211,6 +238,8 @@ export function chercherEnseigne(lignes, enseignesConnues = []) {
     }
     const mCarrefour = ligne.match(RE_ENTETE_CARREFOUR);
     if (mCarrefour) return mettreEnFormeNom(mCarrefour[1]);
+    const mEmisePar = ligne.match(RE_ENTETE_EMISE_PAR);
+    if (mEmisePar) return mettreEnFormeNom(mEmisePar[1]);
   }
 
   return null;

@@ -150,7 +150,13 @@ export default function NouveauBon() {
       // la date d'achat s'en déduit (voir dateAchatDepuisExpiration). On ne
       // touche à rien si l'utilisateur avait déjà choisi sa propre date.
       if (!dateAchatTouchee) {
-        setDateAchat(dateAchatDepuisExpiration(infos.dateExpiration));
+        // La règle "1 an" est fausse pour un bon à validité plus longue
+        // (Decathlon : 2 ans) et donnerait une date d'achat dans le futur,
+        // impossible : dans ce cas on garde la date du jour déjà affichée.
+        const dateAchatDeduite = dateAchatDepuisExpiration(infos.dateExpiration);
+        if (dateAchatDeduite <= dateInputAujourdhui()) {
+          setDateAchat(dateAchatDeduite);
+        }
       }
     }
     setEtatExtraction(trouveQuelqueChose ? 'trouve' : 'rien-trouve');

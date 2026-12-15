@@ -49,7 +49,47 @@ function trouverObjets(texte) {
   while ((m = re.exec(texte))) {
     objets.set(Number(m[1]), m[3]);
   }
+  ajouterObjetsDesFluxDObjets(objets);
   return objets;
+}
+
+// PDF 1.5 et plus : le générateur peut ranger les petits objets (page,
+// Resources, dictionnaires de polices…) par paquets dans un flux compressé
+// "/Type /ObjStm", au lieu de les écrire en clair sous la forme
+// "N 0 obj … endobj". Le bon Decathlon réel est fait ainsi : sa page, ses
+// ressources et sa police (avec la référence à sa table ToUnicode) n'existent
+// que dans un ObjStm, donc invisibles pour la recherche ci-dessus — le texte
+// ressortait en codes de glyphes illisibles.
+//
+// Un ObjStm commence par /N paires "numéro-d'objet décalage" (jusqu'à
+// l'octet /First), puis les objets eux-mêmes, sans "obj"/"endobj". Les objets
+// écrits en clair restent prioritaires. Limite connue : un ObjStm qui
+// utiliserait un prédicteur de flux (/Predictor) n'est pas géré ; son contenu
+// serait alors ignoré, comme avant ce correctif.
+function ajouterObjetsDesFluxDObjets(objets) {
+  const ajouts = new Map();
+  for (const contenu of objets.values()) {
+    const flux = extraireFluxEtDict(contenu);
+    if (!flux || !/\/Type\s*\/ObjStm\b/.test(flux.dict)) continue;
+    if (/\/Predictor/.test(flux.dict)) continue;
+    const decode = decoderFluxSiCompresse(flux.dict, flux.brut);
+    if (!decode) continue;
+    const n = nombreDict(flux.dict, 'N', 0);
+    const first = nombreDict(flux.dict, 'First', 0);
+    if (!n || !first) continue;
+    const entete = decode.slice(0, first).trim().split(/\s+/).map(Number);
+    for (let i = 0; i < n; i++) {
+      const num = entete[2 * i];
+      const debut = entete[2 * i + 1];
+      if (!Number.isInteger(num) || !Number.isInteger(debut)) break;
+      const finSuivant = entete[2 * i + 3];
+      const fin = i + 1 < n && Number.isInteger(finSuivant) ? finSuivant : decode.length - first;
+      ajouts.set(num, decode.slice(first + debut, first + fin));
+    }
+  }
+  for (const [num, texte] of ajouts) {
+    if (!objets.has(num)) objets.set(num, texte);
+  }
 }
 
 function extraireFluxEtDict(contenuObjet) {
@@ -95,15 +135,31 @@ function extraireRefsContents(dictPage) {
   return refs;
 }
 
-// Dictionnaire /XObject d'un Resources donné : { nom -> numéro d'objet }.
-function extraireDictXObject(dictResources) {
+// Entrées { nom -> numéro d'objet } d'un sous-dictionnaire de Resources
+// (/Font ou /XObject). Le PDF permet deux écritures : le dictionnaire écrit
+// en dur ("/Font << /F1 5 0 R >>"), seule gérée à l'origine, ou un renvoi vers
+// un autre objet ("/Font 13 0 R"), qui est celle du bon Decathlon réel — sans
+// elle, aucune police n'était trouvée et le texte restait illisible.
+function lireEntreesRessource(dictResources, cle, objets) {
   const map = new Map();
-  const mBloc = dictResources.match(/\/XObject\s*<<([^>]*(?:>>[^>]*)*?)>>/);
-  if (!mBloc) return map;
-  const re = /\/(\S+)\s+(\d+)\s+\d+\s+R/g;
+  let corps = null;
+  const indirect = dictResources.match(new RegExp(`/${cle}\\s+(\\d+)\\s+\\d+\\s+R`));
+  if (indirect) {
+    corps = objets.get(Number(indirect[1])) ?? null;
+  } else {
+    const bloc = dictResources.match(new RegExp(`/${cle}\\s*<<([^>]*(?:>>[^>]*)*?)>>`));
+    if (bloc) corps = bloc[1];
+  }
+  if (!corps) return map;
+  const re = /\/([^\s/<>[\]()]+)\s+(\d+)\s+\d+\s+R/g;
   let m;
-  while ((m = re.exec(mBloc[1]))) map.set(m[1], Number(m[2]));
+  while ((m = re.exec(corps))) map.set(m[1], Number(m[2]));
   return map;
+}
+
+// Dictionnaire /XObject d'un Resources donné : { nom -> numéro d'objet }.
+function extraireDictXObject(dictResources, objets) {
+  return lireEntreesRessource(dictResources, 'XObject', objets);
 }
 
 function trouverPage(objets) {
@@ -121,14 +177,8 @@ function resoudreRefIndirecte(dict, cle) {
 // Dictionnaire /Font d'un Resources donné : { nom -> numéro d'objet }. Même
 // forme que extraireDictXObject, pour résoudre "/F7 24 Tf" vers l'objet
 // police utilisé au moment de décoder le texte qui suit.
-function extraireDictFont(dictResources) {
-  const map = new Map();
-  const mBloc = dictResources.match(/\/Font\s*<<([^>]*(?:>>[^>]*)*?)>>/);
-  if (!mBloc) return map;
-  const re = /\/(\S+)\s+(\d+)\s+\d+\s+R/g;
-  let m;
-  while ((m = re.exec(mBloc[1]))) map.set(m[1], Number(m[2]));
-  return map;
+function extraireDictFont(dictResources, objets) {
+  return lireEntreesRessource(dictResources, 'Font', objets);
 }
 
 // ---- Police composite (Type0/Identity-H) et table ToUnicode ---------------
@@ -426,7 +476,7 @@ export function extraireItemsPdf(buffer) {
   // Résout et interprète un Form XObject invoqué par "Do", en composant sa
   // position avec le décalage accumulé par les "cm" qui précèdent l'appel.
   function resoudreDo(dictResourcesCourant, nom, offX, offY, profondeur) {
-    const xobjets = extraireDictXObject(dictResourcesCourant);
+    const xobjets = extraireDictXObject(dictResourcesCourant, objets);
     const numCible = xobjets.get(nom);
     if (numCible == null) return;
     const contenuCible = objets.get(numCible);
@@ -441,7 +491,7 @@ export function extraireItemsPdf(buffer) {
       items,
       offX,
       offY,
-      extraireDictFont(dictRessourcesCible),
+      extraireDictFont(dictRessourcesCible, objets),
       decodeurPour,
       (n, ox, oy, p) => resoudreDo(dictRessourcesCible, n, ox, oy, p),
       profondeur
@@ -450,7 +500,7 @@ export function extraireItemsPdf(buffer) {
 
   if (page) {
     const dictRessourcesPage = dictResourcesDe(page.contenu);
-    const dictFontPage = extraireDictFont(dictRessourcesPage);
+    const dictFontPage = extraireDictFont(dictRessourcesPage, objets);
     for (const numContenu of extraireRefsContents(page.contenu)) {
       const decode = contenuDecodeDe(numContenu);
       if (!decode) continue;
@@ -494,6 +544,17 @@ export function extraireItemsPdf(buffer) {
 // Seuil volontairement large pour rester tolérant à d'autres gabarits.
 function ressembleAUnCodeBarres(w, h) {
   return w > 0 && h > 0 && w / h >= 4 && h <= 120;
+}
+
+// Un QR code est carré (marge blanche comprise). Le bon Decathlon réel en
+// porte un en image 1 bit de 200×200, et ce QR ne contient pas que le numéro
+// de carte : il décode en "<numéro de carte>XX13<champs propres à l'émetteur>" (numéro,
+// puis des champs propres à l'émetteur). Le QR de repli généré depuis le seul
+// numéro (voir qrcode.js) n'est donc PAS équivalent : il faut présenter celui
+// du PDF. Uniquement essayé si aucun code-barres large n'a été trouvé, pour
+// ne rien changer aux bons qui en ont un.
+function ressembleAUnQrCode(w, h) {
+  return w >= 21 && h >= 21 && w <= 1000 && h <= 1000 && Math.abs(w - h) <= 0.1 * Math.max(w, h);
 }
 
 function nombreDict(dict, cle, defaut) {
@@ -601,21 +662,17 @@ export function extraireImageCodeBarres(buffer) {
     return objets.get(numRes) || '';
   }
 
-  function chercherDans(dictResources, profondeur) {
+  function chercherDans(dictResources, profondeur, accepte) {
     if (profondeur > 6) return null;
-    const mBloc = dictResources.match(/\/XObject\s*<<([^>]*(?:>>[^>]*)*?)>>/);
-    if (!mBloc) return null;
-    const re = /\/(\S+)\s+(\d+)\s+\d+\s+R/g;
-    const candidats = [];
-    let m;
-    while ((m = re.exec(mBloc[1]))) candidats.push(Number(m[2]));
+    const candidats = [...extraireDictXObject(dictResources, objets).values()];
+    if (candidats.length === 0) return null;
 
     for (const num of candidats) {
       const contenuObjet = objets.get(num);
       if (!contenuObjet || !/\/Subtype\s*\/Image\b/.test(contenuObjet)) continue;
       const w = nombreDict(contenuObjet, 'Width', 0);
       const h = nombreDict(contenuObjet, 'Height', 0);
-      if (!ressembleAUnCodeBarres(w, h)) continue;
+      if (!accepte(w, h)) continue;
       const flux = extraireFluxEtDict(contenuObjet);
       if (!flux) continue;
       const image = decoderImageMonochrome(flux.dict, flux.brut);
@@ -626,11 +683,12 @@ export function extraireImageCodeBarres(buffer) {
       const contenuObjet = objets.get(num);
       if (!contenuObjet || !/\/Subtype\s*\/Form\b/.test(contenuObjet)) continue;
       const dictRessourcesCible = dictResourcesDe(contenuObjet);
-      const trouve = chercherDans(dictRessourcesCible, profondeur + 1);
+      const trouve = chercherDans(dictRessourcesCible, profondeur + 1, accepte);
       if (trouve) return trouve;
     }
     return null;
   }
 
-  return chercherDans(dictResourcesDe(page.contenu), 0);
+  const ressourcesPage = dictResourcesDe(page.contenu);
+  return chercherDans(ressourcesPage, 0, ressembleAUnCodeBarres) ?? chercherDans(ressourcesPage, 0, ressembleAUnQrCode);
 }
