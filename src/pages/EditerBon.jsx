@@ -81,11 +81,11 @@ export default function EditerBon() {
     // Exception : un QR enregistré (ou une image absente) est réexaminé. Si le
     // PDF joint au bon contient un vrai code, c'est lui qui est repris, quelle
     // que soit l'enseigne. Sinon le QR reste, sauf pour une enseigne connue
-    // pour le refuser (Truffaut) : un code-barres est alors généré.
+    // pour exiger un code-barres (Truffaut, Auchan) : un code-barres est alors généré.
     // Il suffit donc d'ouvrir "Modifier" et d'enregistrer pour réparer un bon.
     setEnCours(true);
     let codeBarresUrl = codeBarresUrlOriginal;
-    // Le PIN compte aussi pour ces enseignes : leur code-barres le contient.
+    // Le PIN compte aussi pour ces enseignes : leur code-barres peut le contenir.
     const codeModifie = code.trim() !== codeOriginal.trim()
       || (exigeCodeBarres(enseigneNom) && pin.trim() !== pinOriginal.trim());
     const aReexaminer = !codeBarresUrlOriginal || estImageQr(codeBarresUrlOriginal);

@@ -95,6 +95,16 @@ test('Truffaut : le code-barres généré contient le numéro puis le PIN', () =
   );
 });
 
+test('Auchan : code-barres avec le numéro seul, sans le PIN', () => {
+  const numero = '639900000000000000017';
+  const attendu = genererCode128(numero);
+  assert.deepEqual(bitmapPourCaisse({ enseigneNom: 'Auchan', code: numero, pin: '0000', bitmap: null }), attendu);
+  assert.deepEqual(
+    bitmapPourCaisse({ enseigneNom: 'AUCHAN', code: numero, pin: '0000', bitmap: genererQrCode(numero) }),
+    attendu,
+  );
+});
+
 test('Autres enseignes : comportement inchangé', () => {
   const qr = genererQrCode(NUMERO);
   assert.deepEqual(bitmapPourCaisse({ enseigneNom: 'Ikea', code: NUMERO, bitmap: null }), qr);

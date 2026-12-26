@@ -3,22 +3,30 @@
 import { genererQrCode } from '../export/qrcode.js';
 import { genererCode128 } from '../export/code128.js';
 
-// Enseignes dont la caisse lit un code-barres et refuse un QR code.
-// Truffaut : QR refusé en caisse, constaté en magasin (décembre 2026).
-const ENSEIGNES_CODE_BARRES = /\btruffaut\b/i;
+// Enseignes qui présentent un code-barres Code 128, jamais un QR. Contenu
+// relevé en décodant un vrai bon de chacune (décembre 2026) : il diffère, ne
+// pas ajouter d'enseigne sans avoir décodé un de ses bons.
+// - Truffaut : numéro (19 chiffres) suivi du PIN (4 chiffres) ;
+// - Auchan : numéro seul (21 chiffres).
+const ENSEIGNES_CODE_BARRES = [
+  { motif: /\btruffaut\b/i, avecPin: true },
+  { motif: /\bauchan\b/i, avecPin: false },
+];
 
-export function exigeCodeBarres(enseigneNom) {
-  return ENSEIGNES_CODE_BARRES.test(enseigneNom ?? '');
+function regleCodeBarres(enseigneNom) {
+  return ENSEIGNES_CODE_BARRES.find(({ motif }) => motif.test(enseigneNom ?? ''));
 }
 
-// Contenu du code-barres Truffaut, relevé en décodant celui d'un vrai bon :
-// le numéro (19 chiffres) suivi du PIN (4 chiffres), en Code 128. Le numéro
-// seul ne serait donc pas équivalent. Sans PIN saisi, ou si le numéro saisi
-// est déjà le contenu complet, on n'ajoute rien.
-function contenuCodeBarres(code, pin) {
+export function exigeCodeBarres(enseigneNom) {
+  return regleCodeBarres(enseigneNom) !== undefined;
+}
+
+// Le PIN n'est ajouté qu'à un numéro Truffaut de 19 chiffres : si le numéro
+// saisi est déjà le contenu complet, ou sans PIN, on n'ajoute rien.
+function contenuCodeBarres({ avecPin }, code, pin) {
   const numero = code.replace(/\s+/g, '');
   const suffixe = (pin ?? '').trim();
-  return /^\d{19}$/.test(numero) && /^\d{4}$/.test(suffixe) ? numero + suffixe : numero;
+  return avecPin && /^\d{19}$/.test(numero) && /^\d{4}$/.test(suffixe) ? numero + suffixe : numero;
 }
 
 function estCarre({ width, height }) {
@@ -28,11 +36,11 @@ function estCarre({ width, height }) {
 // `bitmap` : celui extrait du PDF, prioritaire car fidèle à l'original. À
 // défaut, généré depuis le numéro : Code 128 ou QR selon l'enseigne.
 export function bitmapPourCaisse({ enseigneNom, code, pin, bitmap }) {
-  const codeBarres = exigeCodeBarres(enseigneNom);
-  if (bitmap && !(codeBarres && estCarre(bitmap))) return bitmap;
+  const regle = regleCodeBarres(enseigneNom);
+  if (bitmap && !(regle && estCarre(bitmap))) return bitmap;
   const propre = (code ?? '').trim();
   if (!propre) return null;
-  return codeBarres ? genererCode128(contenuCodeBarres(propre, pin)) : genererQrCode(propre);
+  return regle ? genererCode128(contenuCodeBarres(regle, propre, pin)) : genererQrCode(propre);
 }
 
 // L'image PNG enregistrée est-elle un QR (carrée) ? Dimensions lues dans
