@@ -78,18 +78,18 @@ export default function EditerBon() {
     // n'a pas changé, on garde l'image existante (potentiellement un vrai
     // code-barres extrait d'un PDF, pas juste un QR générique) ; sinon elle
     // est régénérée depuis le nouveau code.
-    // Exception : un QR enregistré pour une enseigne qui exige un code-barres
-    // (Truffaut) est remplacé, à partir du PDF joint au bon si possible.
+    // Exception : un QR enregistré (ou une image absente) est réexaminé. Si le
+    // PDF joint au bon contient un vrai code, c'est lui qui est repris, quelle
+    // que soit l'enseigne. Sinon le QR reste, sauf pour une enseigne connue
+    // pour le refuser (Truffaut) : un code-barres est alors généré.
     // Il suffit donc d'ouvrir "Modifier" et d'enregistrer pour réparer un bon.
     setEnCours(true);
     let codeBarresUrl = codeBarresUrlOriginal;
     // Le PIN compte aussi pour ces enseignes : leur code-barres le contient.
     const codeModifie = code.trim() !== codeOriginal.trim()
       || (exigeCodeBarres(enseigneNom) && pin.trim() !== pinOriginal.trim());
-    const qrARemplacer = exigeCodeBarres(enseigneNom)
-      && (!codeBarresUrlOriginal || estImageQr(codeBarresUrlOriginal));
-    if (codeModifie || qrARemplacer) {
-      codeBarresUrl = null;
+    const aReexaminer = !codeBarresUrlOriginal || estImageQr(codeBarresUrlOriginal);
+    if (codeModifie || aReexaminer) {
       let bitmap = null;
       if (!codeModifie) {
         try {
@@ -100,8 +100,11 @@ export default function EditerBon() {
         }
       }
       try {
-        const image = bitmapPourCaisse({ enseigneNom, code, pin, bitmap });
-        if (image) codeBarresUrl = bitmapMonochromeVersDataUrl(image);
+        if (codeModifie || bitmap || !codeBarresUrlOriginal || exigeCodeBarres(enseigneNom)) {
+          codeBarresUrl = null;
+          const image = bitmapPourCaisse({ enseigneNom, code, pin, bitmap });
+          if (image) codeBarresUrl = bitmapMonochromeVersDataUrl(image);
+        }
       } catch (err) {
         ajouterEntree('editer-bon', `Échec génération code-barres/QR : ${err?.message}`, err?.stack);
       }
