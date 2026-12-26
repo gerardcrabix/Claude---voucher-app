@@ -14,6 +14,7 @@
 // dessinées directement. Il faut donc suivre ces références pour récupérer
 // tout le texte, pas seulement celui du flux de contenu principal.
 import { inflateZlib } from './inflate.js';
+import { codeBarresDepuisRectangles, collecterRectangles } from './barresVectorielles.js';
 
 function octetsVersLatin1(bytes) {
   // Un octet = un caractère : c'est volontaire, ça préserve la
@@ -537,8 +538,8 @@ export function extraireItemsPdf(buffer) {
 // depuis les Resources de la page — pas juste du texte ou des lignes
 // dessinées. Les bons Leroy Merlin/Fnac/IKEA testés n'ont eux aucune image
 // de ce type (juste une photo décorative) : cette fonction renvoie `null`
-// dans ce cas, et l'appelant se rabat sur un QR code généré depuis le code
-// du bon (voir qrcode.js).
+// dans ce cas, et l'appelant se rabat sur un code généré depuis le numéro du
+// bon (QR ou Code 128 selon l'enseigne, voir utils/codeCaisse.js).
 
 // Une image "en forme de code-barres" est beaucoup plus large que haute.
 // Seuil volontairement large pour rester tolérant à d'autres gabarits.
@@ -645,6 +646,104 @@ function decoderImageMonochrome(dict, brut) {
   return { width: w, height: h, pixels };
 }
 
+// Forme large admise pour les images qui ne sont pas en 1 bit : le contenu est
+// ensuite vérifié (voir contientDesBarres), la forme seule ne suffit pas.
+function peutEtreUnCodeBarres(w, h) {
+  return w >= 60 && h >= 10 && w / h >= 1.2 && w * h <= 6000000;
+}
+
+// Vrai si l'image montre des barres verticales : trois lignes de pixels
+// prises vers le milieu portent les mêmes barres, assez nombreuses et de
+// largeurs variées. Écarte photos, logos et bandeaux.
+function contientDesBarres({ width, height, pixels }) {
+  const lignes = [0.35, 0.45, 0.55].map((p) => {
+    const y = Math.floor(height * p);
+    return pixels.subarray(y * width, (y + 1) * width);
+  });
+  const largeurs = [];
+  let debut = 0;
+  let differences = 0;
+  for (let x = 1; x < width; x++) {
+    if (lignes[0][x] !== lignes[1][x] || lignes[1][x] !== lignes[2][x]) differences++;
+    if (lignes[0][x] !== lignes[0][x - 1]) {
+      largeurs.push(x - debut);
+      debut = x;
+    }
+  }
+  const internes = largeurs.slice(1);
+  return differences <= 0.02 * width && internes.length >= 29
+    && Math.max(...internes) >= 1.5 * Math.min(...internes);
+}
+
+// Décode une image FlateDecode en 1 ou 8 bits, gris, RVB, CMJN ou palette, et
+// la ramène en noir et blanc. Complète decoderImageMonochrome (1 bit gris).
+// `null` pour les autres formats (JPEG notamment).
+function decoderImageEnNoirEtBlanc(dict, brut, objets) {
+  const w = nombreDict(dict, 'Width', 0);
+  const h = nombreDict(dict, 'Height', 0);
+  const masque = /\/ImageMask\s+true/.test(dict);
+  const bpc = masque ? 1 : nombreDict(dict, 'BitsPerComponent', 8);
+  if (!w || !h || (bpc !== 1 && bpc !== 8)) return null;
+  if (!/\/Filter\s*(?:\[\s*)?\/FlateDecode\s*(?:\]|\/(?!\w*Decode\b)|>>|$)/.test(dict)) return null;
+
+  let donnees;
+  try {
+    donnees = inflateZlib(chaineVersOctets(brut));
+  } catch {
+    return null;
+  }
+  const predicteur = nombreDict(dict, 'Predictor', 1);
+  if (predicteur >= 10) {
+    donnees = inverserPredicteurPng(donnees, nombreDict(dict, 'Columns', w), nombreDict(dict, 'Colors', 1), bpc);
+  } else if (predicteur !== 1) {
+    return null;
+  }
+
+  // Le nombre de composantes se déduit de la taille des données : fiable même
+  // quand l'espace de couleur est un profil ICC dans un autre objet.
+  const octetsParLigne = (n) => Math.ceil((w * n * bpc) / 8);
+  const n = [4, 3, 1].find((c) => donnees.length >= octetsParLigne(c) * h);
+  if (!n) return null;
+
+  // Palette : "[/Indexed /DeviceRGB 1 <000000FFFFFF>]", en dur ou en renvoi.
+  const numEspace = resoudreRefIndirecte(dict, 'ColorSpace');
+  const espace = numEspace != null ? objets.get(numEspace) ?? '' : dict;
+  let palette = null;
+  if (/\/Indexed\b/.test(espace)) {
+    const m = espace.match(/\/Indexed\s*\/Device(RGB|Gray)\s+\d+\s*<([0-9A-Fa-f\s]+)>/);
+    if (!m || n !== 1) return null;
+    palette = { composantes: m[1] === 'RGB' ? 3 : 1, octets: chaineVersOctets(decoderChaineHex(m[2])) };
+  }
+
+  const luminance = (t, i, nb) => {
+    if (nb === 1) return t[i];
+    const l = 0.3 * t[i] + 0.59 * t[i + 1] + 0.11 * t[i + 2];
+    return nb === 3 ? l : 255 - Math.min(255, l + t[i + 3]);
+  };
+  const inverse = /\/Decode\s*\[\s*1(?:\.0*)?\s+0/.test(dict);
+  const pas = octetsParLigne(n);
+  const pixels = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let clair;
+      if (bpc === 1 && n > 1) return null;
+      const brute = bpc === 1 ? (donnees[y * pas + (x >> 3)] >> (7 - (x & 7))) & 1 : null;
+      if (palette) {
+        const indice = brute ?? donnees[y * pas + x];
+        clair = luminance(palette.octets, indice * palette.composantes, palette.composantes) >= 128;
+      } else {
+        clair = brute != null ? brute === 1 : luminance(donnees, y * pas + x * n, n) >= 128;
+      }
+      pixels[y * w + x] = clair !== inverse ? 1 : 0;
+    }
+  }
+  return { width: w, height: h, pixels };
+}
+
+// Cherche, dans l'ordre : une image 1 bit très allongée (Carrefour), une image
+// d'un autre format qui montre des barres, un code-barres dessiné en
+// rectangles ou traits, et en dernier un QR code (Decathlon).
+//
 // Renvoie { width, height, pixels } de la première image "en forme de
 // code-barres" trouvée dans les Resources de la page, en descendant au
 // besoin dans les Form XObject (le gabarit statique d'un bon vit souvent
@@ -662,7 +761,7 @@ export function extraireImageCodeBarres(buffer) {
     return objets.get(numRes) || '';
   }
 
-  function chercherDans(dictResources, profondeur, accepte) {
+  function chercherDans(dictResources, profondeur, accepte, decoder = decoderImageMonochrome) {
     if (profondeur > 6) return null;
     const candidats = [...extraireDictXObject(dictResources, objets).values()];
     if (candidats.length === 0) return null;
@@ -675,7 +774,7 @@ export function extraireImageCodeBarres(buffer) {
       if (!accepte(w, h)) continue;
       const flux = extraireFluxEtDict(contenuObjet);
       if (!flux) continue;
-      const image = decoderImageMonochrome(flux.dict, flux.brut);
+      const image = decoder(flux.dict, flux.brut);
       if (image) return image;
     }
 
@@ -683,12 +782,40 @@ export function extraireImageCodeBarres(buffer) {
       const contenuObjet = objets.get(num);
       if (!contenuObjet || !/\/Subtype\s*\/Form\b/.test(contenuObjet)) continue;
       const dictRessourcesCible = dictResourcesDe(contenuObjet);
-      const trouve = chercherDans(dictRessourcesCible, profondeur + 1, accepte);
+      const trouve = chercherDans(dictRessourcesCible, profondeur + 1, accepte, decoder);
       if (trouve) return trouve;
     }
     return null;
   }
 
   const ressourcesPage = dictResourcesDe(page.contenu);
-  return chercherDans(ressourcesPage, 0, ressembleAUnCodeBarres) ?? chercherDans(ressourcesPage, 0, ressembleAUnQrCode);
+
+  function decoderSiBarres(dict, brut) {
+    const image = decoderImageEnNoirEtBlanc(dict, brut, objets);
+    return image && contientDesBarres(image) ? image : null;
+  }
+
+  function chercherBarresDessinees() {
+    const ouvreurPour = (dictResources) => (nom) => {
+      const contenuObjet = objets.get(extraireDictXObject(dictResources, objets).get(nom));
+      if (!contenuObjet || !/\/Subtype\s*\/Form\b/.test(contenuObjet)) return null;
+      const flux = extraireFluxEtDict(contenuObjet);
+      const contenu = flux && decoderFluxSiCompresse(flux.dict, flux.brut);
+      if (!contenu) return null;
+      const m = flux.dict.match(/\/Matrix\s*\[([^\]]+)\]/);
+      const matrice = m ? m[1].trim().split(/\s+/).map(Number) : null;
+      return { contenu, matrice, ouvrirForme: ouvreurPour(dictResourcesDe(contenuObjet)) };
+    };
+    // Les flux d'une même page se lisent bout à bout (état graphique partagé).
+    const contenuPage = extraireRefsContents(page.contenu).map((num) => {
+      const flux = extraireFluxEtDict(objets.get(num) ?? '');
+      return (flux && decoderFluxSiCompresse(flux.dict, flux.brut)) || '';
+    }).join('\n');
+    return codeBarresDepuisRectangles(collecterRectangles(contenuPage, ouvreurPour(ressourcesPage)));
+  }
+
+  return chercherDans(ressourcesPage, 0, ressembleAUnCodeBarres)
+    ?? chercherDans(ressourcesPage, 0, peutEtreUnCodeBarres, decoderSiBarres)
+    ?? chercherBarresDessinees()
+    ?? chercherDans(ressourcesPage, 0, ressembleAUnQrCode);
 }

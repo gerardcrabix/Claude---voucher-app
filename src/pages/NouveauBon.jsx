@@ -11,7 +11,7 @@ import { eurosVersCentimes } from '../utils/money.js';
 import { dateAchatDepuisExpiration, dateExpirationParDefaut, dateInputAujourdhui } from '../utils/dates.js';
 import { useIdentity } from '../identity/IdentityContext.jsx';
 import { extraireInfosPdf } from '../pdf/extraireInfosPdf.js';
-import { genererQrCode } from '../export/qrcode.js';
+import { bitmapPourCaisse } from '../utils/codeCaisse.js';
 import { bitmapMonochromeVersDataUrl } from '../utils/image.js';
 import { ajouterEntree } from '../diagnostic/journal.js';
 import AlerteAntiOubli from '../components/AlerteAntiOubli.jsx';
@@ -51,7 +51,7 @@ export default function NouveauBon() {
   // Bitmap brut { width, height, pixels } du vrai code-barres trouvé dans le
   // PDF (voir extraireImageCodeBarres) — converti en image seulement à la
   // validation du formulaire (pas besoin avant). `null` si le PDF n'en a
-  // pas (cas de Leroy Merlin/Fnac/IKEA testés) : un QR généré depuis le
+  // pas (cas de Leroy Merlin/Fnac/IKEA testés) : un code généré depuis le
   // code prend le relais à la validation.
   const [codeBarresBitmap, setCodeBarresBitmap] = useState(null);
   const [pdf, setPdf] = useState(null);
@@ -163,17 +163,15 @@ export default function NouveauBon() {
   }
 
   // Image à présenter/scanner en magasin : le vrai code-barres trouvé dans
-  // le PDF s'il y en avait un (Carrefour), sinon un QR généré depuis le
-  // code du bon (Leroy Merlin/Fnac/IKEA testés, ou toute saisie manuelle).
+  // le PDF s'il y en avait un (Carrefour), sinon un code généré depuis le
+  // numéro du bon : QR, ou code-barres pour les enseignes qui l'exigent
+  // comme Truffaut (voir utils/codeCaisse.js).
   // Ne doit jamais empêcher la création du bon si ça échoue — juste rester
   // sans image dans ce cas, comme le reste des champs auto-remplis.
   function calculerImageCodeBarres() {
     try {
-      if (codeBarresBitmap) return bitmapMonochromeVersDataUrl(codeBarresBitmap);
-      if (code.trim()) {
-        const qr = genererQrCode(code.trim());
-        if (qr) return bitmapMonochromeVersDataUrl(qr);
-      }
+      const image = bitmapPourCaisse({ enseigneNom, code, pin, bitmap: codeBarresBitmap });
+      if (image) return bitmapMonochromeVersDataUrl(image);
     } catch (e) {
       ajouterEntree('nouveau-bon', `Échec génération image code-barres/QR : ${e?.message}`, e?.stack);
     }

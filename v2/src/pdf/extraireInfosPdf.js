@@ -36,14 +36,26 @@ function extraireLignes(buffer) {
 function journaliserResultat(nomFichier, lignes, resultat) {
   const resume = `enseigne=${resultat.enseigneNom ?? '—'} code=${resultat.code ?? '—'} pin=${resultat.pin ?? '—'} `
     + `dateExpiration=${resultat.dateExpiration ?? '—'} montant=${resultat.montant ?? '—'}`;
+  const { codeBarresBitmap: image } = resultat;
+  const resumeImage = ` codeBarres=${image ? `${image.width}x${image.height}` : 'non trouvé'}`;
   const extraitLignes = lignes.slice(0, 25).map((l, i) => `${i}: ${l}`).join('\n');
-  ajouterEntree('extraction-pdf', `Lecture PDF "${nomFichier}" — ${resume}`, extraitLignes || null);
+  ajouterEntree('extraction-pdf', `Lecture PDF "${nomFichier}" — ${resume}${resumeImage}`, extraitLignes || null);
 }
 
 const RESULTAT_VIDE = {
   enseigneNom: null, code: null, pin: null, dateExpiration: null, montant: null,
   codeBarresBitmap: null, texteBrutDisponible: false, erreur: null,
 };
+
+// Un souci sur l'image ne doit pas faire perdre les champs lus dans le texte.
+function extraireImageSansEchec(buffer) {
+  try {
+    return extraireImageCodeBarres(buffer);
+  } catch (e) {
+    ajouterEntree('extraction-pdf', `Échec extraction du code-barres : ${e?.message}`, e?.stack);
+    return null;
+  }
+}
 
 // Renvoie { enseigneNom, code, pin, dateExpiration, montant,
 // codeBarresBitmap, texteBrutDisponible, erreur }. `erreur` n'est renseigné
@@ -60,7 +72,7 @@ export async function extraireInfosPdf(file, nomsEnseignesConnues = []) {
     const buffer = await file.arrayBuffer();
     const lignes = extraireLignes(buffer);
     if (lignes.length === 0) {
-      const resultat = { ...RESULTAT_VIDE };
+      const resultat = { ...RESULTAT_VIDE, codeBarresBitmap: extraireImageSansEchec(buffer) };
       journaliserResultat(file?.name ?? '?', lignes, resultat);
       return resultat;
     }
@@ -70,7 +82,7 @@ export async function extraireInfosPdf(file, nomsEnseignesConnues = []) {
       pin: chercherPin(lignes),
       dateExpiration: chercherDateExpiration(lignes),
       montant: chercherMontant(lignes),
-      codeBarresBitmap: extraireImageCodeBarres(buffer),
+      codeBarresBitmap: extraireImageSansEchec(buffer),
       texteBrutDisponible: true,
       erreur: null,
     };

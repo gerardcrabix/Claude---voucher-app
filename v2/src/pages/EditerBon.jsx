@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { listerEnseignes, modifierBon, obtenirBon } from '../db/repository.js';
+import { listerEnseignes, modifierBon, obtenirBon, obtenirPdf } from '../db/repository.js';
 import { eurosVersCentimes, centimesVersAffichage } from '../utils/money.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { genererQrCode } from '../export/qrcode.js';
+import { extraireImageCodeBarres } from '../pdf/lecteurPdfMinimal.js';
+import { bitmapPourCaisse, estImageQr, exigeCodeBarres } from '../utils/codeCaisse.js';
 import { bitmapMonochromeVersDataUrl } from '../utils/image.js';
 import { ajouterEntree } from '../diagnostic/journal.js';
 import ChampsBon from '../components/ChampsBon.jsx';
@@ -32,6 +33,7 @@ export default function EditerBon() {
   // doit être conservé tel quel ou régénéré : seulement si le code du bon
   // n'a pas changé, faute de quoi l'image ne correspondrait plus.
   const [codeOriginal, setCodeOriginal] = useState('');
+  const [pinOriginal, setPinOriginal] = useState('');
   const [codeBarresUrlOriginal, setCodeBarresUrlOriginal] = useState(null);
   const [erreur, setErreur] = useState(null);
   const [enCours, setEnCours] = useState(false);
@@ -48,6 +50,7 @@ export default function EditerBon() {
       setPin(bon.pin ?? '');
       setVisibilite(bon.visibilite || 'partage');
       setCodeOriginal(bon.code ?? '');
+      setPinOriginal(bon.pin ?? '');
       setCodeBarresUrlOriginal(bon.codeBarresUrl ?? null);
       setCharge(true);
     });
@@ -73,23 +76,37 @@ export default function EditerBon() {
 
     // Le code-barres/QR ne vaut que pour le code exact qu'il encode : s'il
     // n'a pas changé, on garde l'image existante (potentiellement un vrai
-    // code-barres extrait d'un PDF, pas juste un QR générique) ; sinon un
-    // QR est régénéré depuis le nouveau code — pas de PDF disponible ici
-    // pour retenter une vraie extraction.
+    // code-barres extrait d'un PDF, pas juste un QR générique) ; sinon elle
+    // est régénérée depuis le nouveau code.
+    // Exception : un QR enregistré pour une enseigne qui exige un code-barres
+    // (Truffaut) est remplacé, à partir du PDF joint au bon si possible.
+    // Il suffit donc d'ouvrir "Modifier" et d'enregistrer pour réparer un bon.
+    setEnCours(true);
     let codeBarresUrl = codeBarresUrlOriginal;
-    if (code.trim() !== codeOriginal.trim()) {
+    // Le PIN compte aussi pour ces enseignes : leur code-barres le contient.
+    const codeModifie = code.trim() !== codeOriginal.trim()
+      || (exigeCodeBarres(enseigneNom) && pin.trim() !== pinOriginal.trim());
+    const qrARemplacer = exigeCodeBarres(enseigneNom)
+      && (!codeBarresUrlOriginal || estImageQr(codeBarresUrlOriginal));
+    if (codeModifie || qrARemplacer) {
       codeBarresUrl = null;
-      try {
-        if (code.trim()) {
-          const qr = genererQrCode(code.trim());
-          if (qr) codeBarresUrl = bitmapMonochromeVersDataUrl(qr);
+      let bitmap = null;
+      if (!codeModifie) {
+        try {
+          const pdf = await obtenirPdf(id);
+          if (pdf?.blob) bitmap = extraireImageCodeBarres(await pdf.blob.arrayBuffer());
+        } catch (err) {
+          ajouterEntree('editer-bon', `Échec relecture du PDF : ${err?.message}`, err?.stack);
         }
+      }
+      try {
+        const image = bitmapPourCaisse({ enseigneNom, code, pin, bitmap });
+        if (image) codeBarresUrl = bitmapMonochromeVersDataUrl(image);
       } catch (err) {
-        ajouterEntree('editer-bon', `Échec génération QR : ${err?.message}`, err?.stack);
+        ajouterEntree('editer-bon', `Échec génération code-barres/QR : ${err?.message}`, err?.stack);
       }
     }
 
-    setEnCours(true);
     try {
       await modifierBon({
         id,
