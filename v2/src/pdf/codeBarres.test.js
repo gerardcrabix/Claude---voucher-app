@@ -105,6 +105,12 @@ test('Auchan : code-barres avec le numéro seul, sans le PIN', () => {
   );
 });
 
+test('Fnac Darty : code-barres avec le numéro seul, même à 19 chiffres', () => {
+  for (const enseigneNom of ['Fnac', 'DARTY', 'Fnac Darty', 'FNAC | DARTY']) {
+    assert.deepEqual(bitmapPourCaisse({ enseigneNom, code: NUMERO, pin: '0000', bitmap: null }), REFERENCE);
+  }
+});
+
 test('Autres enseignes : comportement inchangé', () => {
   const qr = genererQrCode(NUMERO);
   assert.deepEqual(bitmapPourCaisse({ enseigneNom: 'Ikea', code: NUMERO, bitmap: null }), qr);

@@ -81,7 +81,7 @@ export default function EditerBon() {
     // Exception : un QR enregistré (ou une image absente) est réexaminé. Si le
     // PDF joint au bon contient un vrai code, c'est lui qui est repris, quelle
     // que soit l'enseigne. Sinon le QR reste, sauf pour une enseigne connue
-    // pour exiger un code-barres (Truffaut, Auchan) : un code-barres est alors généré.
+    // pour exiger un code-barres (voir utils/codeCaisse.js) : un code-barres est alors généré.
     // Il suffit donc d'ouvrir "Modifier" et d'enregistrer pour réparer un bon.
     setEnCours(true);
     let codeBarresUrl = codeBarresUrlOriginal;

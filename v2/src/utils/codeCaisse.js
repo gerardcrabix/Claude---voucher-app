@@ -7,10 +7,12 @@ import { genererCode128 } from '../export/code128.js';
 // relevé en décodant un vrai bon de chacune (décembre 2026) : il diffère, ne
 // pas ajouter d'enseigne sans avoir décodé un de ses bons.
 // - Truffaut : numéro (19 chiffres) suivi du PIN (4 chiffres) ;
-// - Auchan : numéro seul (21 chiffres).
+// - Auchan : numéro seul (21 chiffres) ;
+// - Fnac Darty (carte commune) : numéro seul (19 chiffres).
 const ENSEIGNES_CODE_BARRES = [
   { motif: /\btruffaut\b/i, avecPin: true },
   { motif: /\bauchan\b/i, avecPin: false },
+  { motif: /\b(?:fnac|darty)\b/i, avecPin: false },
 ];
 
 function regleCodeBarres(enseigneNom) {
