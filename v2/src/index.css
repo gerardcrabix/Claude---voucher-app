@@ -71,12 +71,26 @@ p {
 }
 
 .app-shell {
-  max-width: 480px;
-  margin: 0 auto;
-  min-height: 100%;
+  /* Exactement la hauteur de l'écran : c'est .zone-defilante qui défile, pas
+     la page. La barre du bas est ainsi un élément ordinaire, sous le contenu,
+     et ne peut plus le recouvrir (voir .nav-basse). */
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-bottom: 84px; /* place pour la nav du bas */
+}
+
+.zone-defilante {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.zone-defilante > * {
+  max-width: 480px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .entete {
@@ -329,9 +343,17 @@ p {
 
 .titre-groupe-enseigne .nombre-bons {
   margin-left: auto;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--couleur-texte-discret);
+}
+
+.titre-groupe-enseigne .a-verifier {
+  color: var(--couleur-alerte);
 }
 
 .titre-groupe-enseigne.actif {
@@ -613,6 +635,20 @@ p {
   padding: 10px 12px;
   background: var(--couleur-carte);
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* iOS donne aux champs de date une largeur propre qui ignore width: 100% et
+   déborde de l'écran, sauf si leur apparence native est désactivée. */
+.champ input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+}
+
+.champ input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 .champ .aide {
@@ -686,11 +722,11 @@ p {
 
 /* ---- Navigation basse ---- */
 
+/* Volontairement PAS en position: fixed : sur iPhone, après l'ouverture du
+   clavier ou du sélecteur de date, iOS peut laisser un élément fixe décalé au
+   milieu de l'écran, où il cachait les champs de la page Export. */
 .nav-basse {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  flex: 0 0 auto;
   background: var(--couleur-carte);
   border-top: 1px solid var(--couleur-bordure);
   display: flex;

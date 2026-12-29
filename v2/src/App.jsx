@@ -66,18 +66,20 @@ function AppConnectee() {
 
   return (
     <div className="app-shell">
-      <Entete />
-      <Routes>
-        <Route path="/" element={<Accueil />} />
-        <Route path="/nouveau" element={<NouveauBon />} />
-        <Route path="/bon/:id" element={<BonDetail />} />
-        <Route path="/bon/:id/modifier" element={<EditerBon />} />
-        <Route path="/enseignes" element={<Enseignes />} />
-        <Route path="/expires" element={<Expires />} />
-        <Route path="/calendrier" element={<Calendrier />} />
-        <Route path="/diagnostic" element={<Diagnostic />} />
-        <Route path="/export" element={<Export />} />
-      </Routes>
+      <div className="zone-defilante">
+        <Entete />
+        <Routes>
+          <Route path="/" element={<Accueil />} />
+          <Route path="/nouveau" element={<NouveauBon />} />
+          <Route path="/bon/:id" element={<BonDetail />} />
+          <Route path="/bon/:id/modifier" element={<EditerBon />} />
+          <Route path="/enseignes" element={<Enseignes />} />
+          <Route path="/expires" element={<Expires />} />
+          <Route path="/calendrier" element={<Calendrier />} />
+          <Route path="/diagnostic" element={<Diagnostic />} />
+          <Route path="/export" element={<Export />} />
+        </Routes>
+      </div>
       <NavBasse />
     </div>
   );

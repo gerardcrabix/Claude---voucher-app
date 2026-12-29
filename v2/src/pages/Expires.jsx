@@ -9,6 +9,10 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { useSyncBons } from '../db/realtime.js';
 import ModaleCorrigerSolde from '../components/ModaleCorrigerSolde.jsx';
 
+function sommeMontants(bons) {
+  return bons.reduce((somme, b) => somme + b.montantInitial, 0);
+}
+
 // Bons expirés (date dépassée), soldés (montant tombé à 0) ET clôturés —
 // les trois disparaissent de l'accueil (qui ne montre que les bons actifs),
 // donc sans cet écran il n'y avait aucun moyen de les retrouver ni de
@@ -113,6 +117,14 @@ export default function Expires() {
       parEnseigne.get(cle).bons.push(bon);
     }
     for (const groupe of parEnseigne.values()) {
+      // Montants initiaux, comme sur les cartes : le total du titre est la
+      // somme de ce qui est affiché dessous. "À vérifier" = tout ce qui n'est
+      // pas clôturé (expiré ou soldé) ; le solde y serait trompeur, puisqu'il
+      // vaut 0 € pour un bon soldé.
+      const aVerifier = groupe.bons.filter((b) => b.statut !== 'termine');
+      groupe.montantTotal = sommeMontants(groupe.bons);
+      groupe.nbAVerifier = aVerifier.length;
+      groupe.montantAVerifier = sommeMontants(aVerifier);
       groupe.bons.sort((a, b) => {
         const dateA = infosPertinentes.get(a.id)?.date ?? '';
         const dateB = infosPertinentes.get(b.id)?.date ?? '';
@@ -132,13 +144,12 @@ export default function Expires() {
       {groupes.length > 0 && (
         // Même idiome que les pastilles de l'accueil (EnseignePill) : un
         // coup d'œil sur combien de bons de chaque enseigne sont déjà
-        // clôturés vs. encore à vérifier (soldés mais pas clôturés — le cas
+        // clôturés vs. encore à vérifier (expirés ou soldés, pas clôturés — le cas
         // qui pousse justement à retourner checker le solde en ligne avant
         // de clôturer). Un appui filtre, comme sur l'accueil.
         <div className="pastilles">
           {groupes.map((groupe) => {
             const nbClotures = groupe.bons.filter((b) => b.statut === 'termine').length;
-            const nbAVerifier = groupe.bons.filter((b) => b.statut === 'solde').length;
             return (
               <button
                 key={groupe.cle}
@@ -158,7 +169,7 @@ export default function Expires() {
                   <span className="nom">{groupe.nom}</span>
                 </span>
                 <span className="detail">
-                  {nbClotures} clôturé{nbClotures > 1 ? 's' : ''} · {nbAVerifier} à vérifier
+                  {nbClotures} clôturé{nbClotures > 1 ? 's' : ''} · {groupe.nbAVerifier} à vérifier
                 </span>
               </button>
             );
@@ -190,7 +201,16 @@ export default function Expires() {
                     />
                   )}
                   <span>{groupe.nom}</span>
-                  <span className="nombre-bons">{groupe.bons.length}</span>
+                  <span className="nombre-bons">
+                    <span>
+                      {groupe.bons.length} bon{groupe.bons.length > 1 ? 's' : ''} · {centimesVersAffichage(groupe.montantTotal)}
+                    </span>
+                    {groupe.nbAVerifier > 0 && (
+                      <span className="a-verifier">
+                        {groupe.nbAVerifier} à vérifier · {centimesVersAffichage(groupe.montantAVerifier)}
+                      </span>
+                    )}
+                  </span>
                 </button>
               </h2>
               {groupeVisible && (
